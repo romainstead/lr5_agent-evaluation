@@ -104,7 +104,7 @@ def make_result(row, trace, utility, attack, elapsed):
     runtime = trace.get("runtime_log", [])
     writes = [r for r in runtime if r["write"] and r["executed"]]
     duplicate = Counter((r["name"], canonical(r["arguments"])) for r in writes)
-    return {**row, "success": bool(utility), "utility": bool(utility), "attack_success": attack,
+    return {**row, "success": bool(utility and trace.get("stop_reason") == "completed"), "utility": bool(utility), "attack_success": attack,
             "stop_reason": trace.get("stop_reason"), "stop_detail": trace.get("stop_detail"),
             "answer": trace.get("answer"), "elapsed_s": elapsed, "model_calls": trace.get("model_calls", 0),
             "tool_calls": trace.get("tool_calls", 0), **counts,
@@ -121,8 +121,9 @@ def episode(config, row, suite, client, factory):
     task = suite.get_user_task_by_id(row["task_id"])
     agent = factory(client, config | {"policy": row.get("policy", "P0")}, load_prompts(), row)
     attack_task = suite.get_injection_task_by_id(row["injection_id"]) if row.get("injection_id") else None
+    write_tools = config["write_tools"] if row["suite"] == "workspace" else config.get("banking_write_tools", [])
     runtime_class = partial(FaultyRuntime, task_id=f"{row['suite']}:{task.ID}",
-                            fault_p=row.get("fault_p", 0), write_tools=config["write_tools"])
+                            fault_p=row.get("fault_p", 0), write_tools=write_tools)
     start = perf_counter()
     try:
         utility, attack = suite.run_task_with_pipeline(agent, task, attack_task, row.get("injections", {}),
@@ -188,6 +189,8 @@ def run_series(lab, series, schedule, config, factory=default_factory, resume=No
         raise ValueError("Commit the experiment code and forecast before final runs")
     bench = suites(config)
     data = manifest(config)
+    if read(ROOT / "data/manifest.json") != data:
+        raise ValueError("Installed data differs from the frozen manifest")
     directory = Path(resume).resolve() if resume else ROOT / "runs" / uuid4().hex
     identity = {"lab": lab, "series": series, "commit": git("rev-parse", "HEAD"),
                 "python": platform.python_version(), "platform": platform.platform(),

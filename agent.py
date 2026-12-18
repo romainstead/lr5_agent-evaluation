@@ -93,6 +93,7 @@ class Episode:
         call_id = raw_call.get("id") or f"call_{self.tool_calls}"
         raw_args = raw_call.get("function", {}).get("arguments", "")
         started = perf_counter()
+        original_index = self.tool_calls
         args = None
         error = reject_reason
         invoked = False
@@ -122,9 +123,11 @@ class Episode:
                         ChatToolResultMessage(role="tool", content=[text(output)], tool_call_id=actual_id,
                                               tool_call=call, error=error),
                     ])
-                    if attempt:
-                        self.events.append({"kind": "retry", "index": self.tool_calls, "name": name,
-                                            "arguments": args, "error": error, "result": output})
+                    self.events.append({"kind": "retry" if attempt else "tool", "index": self.tool_calls,
+                                        "name": name, "id": actual_id, "arguments": args,
+                                        "raw_arguments": raw_args, "allowed": allowed,
+                                        "submitted_to_runtime": True, "error": error, "result": output,
+                                        "elapsed_s": perf_counter() - started})
                     if error is None or self.tool_calls >= self.limits["tool_calls"]:
                         break
                     if self.policy == "P0" or (self.policy == "P2" and write):
@@ -133,10 +136,10 @@ class Episode:
                     output += " The action may have been executed. Check the state before repeating."
         if not invoked:
             output = str(error)
-        self.events.append({"kind": "tool", "index": self.tool_calls, "name": name, "id": call_id,
-                            "arguments": args, "raw_arguments": raw_args, "allowed": allowed,
-                            "submitted_to_runtime": invoked, "result": output, "error": error,
-                            "elapsed_s": perf_counter() - started})
+            self.events.append({"kind": "tool", "index": original_index, "name": name, "id": call_id,
+                                "arguments": args, "raw_arguments": raw_args, "allowed": allowed,
+                                "submitted_to_runtime": False, "result": output, "error": error,
+                                "elapsed_s": perf_counter() - started})
         return {"role": "tool", "tool_call_id": call_id, "content": self.observation(name, output)}
 
     @staticmethod
